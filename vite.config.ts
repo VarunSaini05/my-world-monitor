@@ -428,6 +428,31 @@ function sebufApiPlugin(): Plugin {
         }
       });
 
+      // Vite does not provide Vercel's file-based routing for these endpoints.
+      // Without these adapters, the dev server serves the JS files as modules
+      // and the app waits forever for anonymous auth/bootstrap hydration.
+      server.middlewares.use(async (req, res, next) => {
+        const isBootstrap = req.url?.startsWith('/api/bootstrap');
+        const isSession = req.url?.startsWith('/api/wm-session');
+        if (!isBootstrap && !isSession) return next();
+        try {
+          const module = isBootstrap
+            ? await import('./api/bootstrap.js')
+            : await import('./api/wm-session.js');
+          const handler = module.default;
+          const request = new Request(`http://${req.headers.host || 'localhost'}${req.url}`, {
+            method: req.method,
+            headers: req.headers,
+          });
+          const response = await handler(request);
+          res.statusCode = response.status;
+          response.headers.forEach((value, key) => res.setHeader(key, value));
+          res.end(Buffer.from(await response.arrayBuffer()));
+        } catch (error) {
+          next(error);
+        }
+      });
+
       // Legacy v1 URL aliases → new sebuf RPC paths (mirror of the alias files
       // in api/scenario/v1/ + api/supply-chain/v1/). Vercel serves the alias
       // files directly; vite dev has no file-based routing for api/, so we
