@@ -13,6 +13,11 @@ export { parseStringArray } from '../../../_shared/parse-string-array';
 // ========================================================================
 
 export const UPSTREAM_TIMEOUT_MS = 10_000;
+const YAHOO_CACHE_TTL_MS = 60_000;
+const YAHOO_CONCURRENCY = 4;
+
+type YahooQuote = { price: number; change: number; sparkline: number[] };
+const yahooQuoteCache = new Map<string, { expiresAt: number; value: YahooQuote }>();
 
 export function sanitizeSymbol(raw: string): string {
   return raw.trim().replace(/\s+/g, '').slice(0, 32).toUpperCase();
@@ -20,22 +25,34 @@ export function sanitizeSymbol(raw: string): string {
 
 export async function fetchYahooQuotesBatch(
   symbols: string[],
-): Promise<{ results: Map<string, { price: number; change: number; sparkline: number[] }>; rateLimited: boolean }> {
-  const results = new Map<string, { price: number; change: number; sparkline: number[] }>();
-  let rateLimitHits = 0;
-  let consecutiveFails = 0;
-  for (let i = 0; i < symbols.length; i++) {
-    const q = await fetchYahooQuote(symbols[i]!);
-    if (q) {
-      results.set(symbols[i]!, q);
-      consecutiveFails = 0;
-    } else {
-      rateLimitHits++;
-      consecutiveFails++;
-    }
-    if (consecutiveFails >= 5) break;
+): Promise<{ results: Map<string, YahooQuote>; rateLimited: boolean }> {
+  const requested = [...new Set(symbols.map(sanitizeSymbol).filter(Boolean))];
+  const results = new Map<string, YahooQuote>();
+  const pending: string[] = [];
+  const now = Date.now();
+  for (const symbol of requested) {
+    const cached = yahooQuoteCache.get(symbol);
+    if (cached && cached.expiresAt > now) results.set(symbol, cached.value);
+    else pending.push(symbol);
   }
-  return { results, rateLimited: rateLimitHits > symbols.length / 2 };
+
+  let failures = 0;
+  let cursor = 0;
+  const worker = async (): Promise<void> => {
+    while (cursor < pending.length) {
+      const symbol = pending[cursor++];
+      if (!symbol) return;
+      const quote = await fetchYahooQuote(symbol);
+      if (quote) {
+        yahooQuoteCache.set(symbol, { expiresAt: Date.now() + YAHOO_CACHE_TTL_MS, value: quote });
+        results.set(symbol, quote);
+      } else {
+        failures++;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(YAHOO_CONCURRENCY, pending.length) }, worker));
+  return { results, rateLimited: pending.length > 0 && failures > pending.length / 2 };
 }
 
 // Yahoo-only symbols: indices, futures, and forex pairs not on Finnhub free tier
@@ -261,17 +278,19 @@ export async function fetchFinnhubQuote(
 //   5. get-macro-signals.ts needs chart data (1y range) — use /stable/historical-price-eod/light
 // ========================================================================
 
-function parseYahooChartResponse(data: YahooChartResponse): { price: number; change: number; sparkline: number[] } | null {
+export function parseYahooChartResponse(data: YahooChartResponse): YahooQuote | null {
   const result = data.chart?.result?.[0];
   const meta = result?.meta;
   if (!meta) return null;
 
   const price = meta.regularMarketPrice;
-  const prevClose = meta.chartPreviousClose || meta.previousClose || price;
+  const prevClose = meta.chartPreviousClose || meta.previousClose;
+  if (!Number.isFinite(price) || price <= 0 || prevClose == null || !Number.isFinite(prevClose) || prevClose <= 0) return null;
   const change = ((price - prevClose) / prevClose) * 100;
+  if (!Number.isFinite(change)) return null;
 
   const closes = result.indicators?.quote?.[0]?.close;
-  const sparkline = closes?.filter((v): v is number => v != null) || [];
+  const sparkline = closes?.filter((v): v is number => v != null && Number.isFinite(v)) || [];
 
   return { price, change, sparkline };
 }

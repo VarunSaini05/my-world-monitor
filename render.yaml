@@ -3,7 +3,7 @@ services:
     name: worldmonitor-app
     env: node
     buildCommand: npm ci && npm run build
-    startCommand: node server.mjs
+    startCommand: node --import tsx/esm server.mjs
     plan: pro
     # Adjust these based on your needs:
     # - Starter: ~$7/month
@@ -17,6 +17,17 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      # Required by the local anonymous-browser session endpoint.
+      - key: WM_SESSION_SECRET
+        sync: false
+      # Optional fallback for API domains not hosted by this Render process.
+      - key: API_BASE_URL
+        sync: false
+      # Shared cache for seeded financial monitors and other RPCs.
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false
 
     # Add any cron jobs if needed
     # crons:

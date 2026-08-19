@@ -9,7 +9,7 @@ import type {
   ListCommodityQuotesResponse,
   CommodityQuote,
 } from '../../../../src/generated/server/worldmonitor/market/v1/service_server';
-import { parseStringArray } from './_shared';
+import { fetchYahooQuotesBatch, parseStringArray } from './_shared';
 import { getCachedJson } from '../../../_shared/redis';
 
 const BOOTSTRAP_KEY = 'market:commodities-bootstrap:v1';
@@ -23,12 +23,29 @@ export async function listCommodityQuotes(
 
   try {
     const bootstrap = await getCachedJson(BOOTSTRAP_KEY, true) as ListCommodityQuotesResponse | null;
-    if (!bootstrap?.quotes?.length) return { quotes: [] };
-
-    const symbolSet = new Set(symbols);
-    const filtered = bootstrap.quotes.filter((q: CommodityQuote) => symbolSet.has(q.symbol));
-    return { quotes: filtered };
+    if (bootstrap?.quotes?.length) {
+      const symbolSet = new Set(symbols);
+      const filtered = bootstrap.quotes.filter((q: CommodityQuote) => symbolSet.has(q.symbol));
+      if (filtered.length === symbols.length) return { quotes: filtered };
+      const live = await fetchYahooQuotesBatch(symbols.filter((symbol) => !filtered.some((q) => q.symbol === symbol)));
+      return {
+        quotes: [
+          ...filtered,
+          ...[...live.results].map(([symbol, quote]) => ({ symbol, name: symbol, display: symbol, ...quote })),
+        ],
+      };
+    }
   } catch {
-    return { quotes: [] };
+    // Fall through to Yahoo when Redis is unavailable.
   }
+
+  const live = await fetchYahooQuotesBatch(symbols);
+  return {
+    quotes: [...live.results].map(([symbol, quote]) => ({
+      symbol,
+      name: symbol,
+      display: symbol,
+      ...quote,
+    })),
+  };
 }
