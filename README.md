@@ -9,7 +9,6 @@
 [![Latest release](https://img.shields.io/github/v/release/VarunSaini05/my-world-monitor?style=flat)](https://github.com/VarunSaini05/my-world-monitor/releases/latest)
 
 <p align="center">
-  <a href="https://varun-world-monitor.onrender.com"><img src="https://img.shields.io/badge/Live_App-varun--world--monitor.onrender.com-blue?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Live App"></a>&nbsp;
   <a href="https://github.com/VarunSaini05/my-world-monitor"><img src="https://img.shields.io/badge/Source-VarunSaini05%2Fmy--world--monitor-24292f?style=for-the-badge&logo=github&logoColor=white" alt="Source"></a>
 </p>
 
